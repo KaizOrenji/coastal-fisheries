@@ -1,0 +1,11 @@
+Candidate/
+*.dll
+*.pdb
+*.blend
+*.blend1
+geometry.json
+mesh_qa.json
+props_preview.png
+__pycache__/
+log/
+*.log

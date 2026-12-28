@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>CoastalFisheries</AssemblyName><TreatWarningsAsErrors>true</TreatWarningsAsErrors><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+  <ItemGroup><Compile Include="FisheryLedger.cs"/><Compile Include="FisherySystem.cs"/><Reference Include="Meitou.Core"><HintPath>$(GameDir)/Meitou.Core.dll</HintPath></Reference><Reference Include="Meitou.Data"><HintPath>$(GameDir)/Meitou.Data.dll</HintPath></Reference><Reference Include="Meitou.Simulation"><HintPath>$(GameDir)/Meitou.Simulation.dll</HintPath></Reference><Reference Include="MeitouClient"><HintPath>$(GameDir)/MeitouClient.dll</HintPath></Reference></ItemGroup>
+</Project>
