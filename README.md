@@ -22,13 +22,13 @@ Native effective vanilla reference: Thinfish 20 nutrition/600 value, Grand Fish 
 These ingredients provide alternatives across agricultural biomes without hard-coding named map regions or fabricating biome assets. Habitat validation uses actual water-bed depth and rejects unknown/acidic water. A shared five-fish maximum local cell stock regenerates one fish every five game hours; solo-oriented global daily quota 10 units. Save ledger persists quota/cells; clocks that reverse disallow catch. Net/rod require active stationary workers with held gear and suitable health status. Items are delivered only with inventory room; no passive fish stockpiles. Raw fish prices are already high relative to meals: the capped stock is deliberate.
 
 ## Build
-Requirements: Windows; installed lawful Kenshi data; local upstream-compatible Kenshi ModKit serializer; Blender 5.3 with Kenshi IO Tools; Python with Pillow; pwsh with Roslyn assemblies; official Meitou 0.53 reference DLLs. No third-party mod files required. This is a source project; generated game assets and assemblies are excluded from source-control.
+Requirements: Windows; installed lawful Kenshi data; local upstream-compatible Kenshi ModKit serializer; Blender 5.3 with Kenshi IO Tools; Python with Pillow; pwsh with Roslyn assemblies; official Meitou 0.27 reference DLLs. No third-party mod files required. This is a source project; generated game assets and assemblies are excluded from source-control.
 
 1. Set environment variables KENSHI_DATA to the installed Kenshi data folder and KENSHI_MODKIT to your local serializer folder.
 2. Run Blender headless CPU: blender -b --factory-startup --threads 2 --python-exit-code 1 --python build_props.py
 3. Run Python build_textures.py then build_fcs.py. The FCS generator verifies native references/asset paths and roundtrip.
 4. pwsh -NoLogo -NoProfile -File Test-Ledger.ps1
-5. pwsh -NoLogo -NoProfile -File Compile-Against-Official.ps1 -ReferenceDirectory "<official Meitou v0.53.0 DLL directory>" -Emit
+5. pwsh -NoLogo -NoProfile -File Compile-Against-Official.ps1 -ReferenceDirectory "<official Meitou v0.27.0 DLL directory>" -Emit
 6. Copy the produced CoastalFisheries.dll to Candidate/CoastalFisheries alongside its .mod, meitou.json and assets. Never distribute reference DLLs, native game assets, donor assets or local credentials.
 
 ## QA status
@@ -48,7 +48,7 @@ No balance, recipe, geometry or texture changes. All nine package files other th
 The native assets and FCS can be rebuilt from original authoring scripts above; the regression harness accepts a completed staged package, without installing it. Use the complete official managed runtime directory rather than the compile-only subset. Save output must not already exist. PowerShell from this source directory:
 
 ```powershell
-$refs = 'C:\path\to\official\Meitou-0.53.0'
+$refs = 'C:\path\to\official\Meitou-0.27.0'
 dotnet build CoastalFisheries.csproj -c Release --artifacts-path ./out -p:GameDir=$refs
 pwsh -NoLogo -NoProfile -File ./Test-Ledger.ps1
 dotnet build ManagedVerification/Verification.csproj -c Release --artifacts-path ./out -p:GameDir=$refs
@@ -57,3 +57,5 @@ Copy-Item -LiteralPath './out/bin/CoastalFisheries/release/CoastalFisheries.dll'
 dotnet ./out/bin/Verification/release/Verification.dll $refs 'C:\path\to\Kenshi' './Candidate/CoastalFisheries' './out/synthetic-save'
 ```
 The intentional malformed-save warning is expected during QA. No logs, engine binaries, actual game data or saves distributed in this source-only snapshot.
+## 0.2.2 local Meitou 0.27 compatibility candidate
+The historical 0.53 version is preserved separately. The same production C# compiles cleanly against exact installed 0.27.0 managed DLLs. Only package manifest/API pin (API 2, `=0.27.0`) changed; original FCS and assets remain byte-identical to 0.2.1. The FCS description is historical and does not determine compatibility. All 17 managed synthetic fixture checks repeated successfully on 0.27.0 (native load, quota/stock and pot save/reload, invalid data preservation, acidic water refusal, delayed rod, net and one-time persistent pot collection). No actual graphical client or real save, and no package installed. Use a disposable save before normal gameplay.

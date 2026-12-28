@@ -22,7 +22,7 @@ internal static class Integration
         var levels=WorldLevelData.LoadBaseGame(install);var towns=levels.Towns().ToArray();var appearances=new GeneratedAppearances(db,install.Root);var data=PopulationData.Create(db,towns,appearances,level:levels.Level);
         var start=NewGameStart.Find(NewGameStart.LoadAll(db),"Wanderer")!;var walk=new OpenGroundWalkability((_,_)=>150); World? active=null;
         var version=typeof(ModHost).Assembly.GetName().Version!;var host=ModHost.Load(new ModHostOptions([new ModInfo("CoastalFisheries",mod,ModSource.Local)],db,data,()=>active,GameVersion:new CodeModVersion(version.Major,version.Minor,version.Build)));
-        Check(host.Mods.Count==1&&host.Notices.Count==0&&version.Minor==53,"Stock managed host accepts the original candidate 0.53");
+        Check(host.Mods.Count==1&&host.Notices.Count==0&&version.Minor==27,"Stock managed host accepts the original candidate 0.27");
         using var world=Open(); var state=world.Systems.OfType<IModSaveData>().Single(s=>s.GetType().FullName=="CoastalFisheries.FisherySystem");
         using var inner=new MemoryStream();using(var writer=new BinaryWriter(inner,System.Text.Encoding.UTF8,true)){
             writer.Write(2);writer.Write(2L);writer.Write(7);writer.Write(55d);writer.Write(1);writer.Write(3);writer.Write(4);writer.Write(2d);writer.Write(55d);
