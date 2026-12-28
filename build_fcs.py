@@ -93,7 +93,7 @@ for r in records:
    decoded=val.decode().removeprefix('.\\')
    p=(OUT/pathlib.Path(decoded).relative_to('mods/CoastalFisheries')) if decoded.startswith('mods\\CoastalFisheries\\') else BASE.parent/decoded
    assert p.exists(),(r['strid'],kind,p)
-manifest={'id':'kaizorenji.coastalfisheries','apiVersion':2,'version':'0.2.2','gameVersion':'=0.27.0','assemblies':['CoastalFisheries.dll'],'entry':'CoastalFisheries.Entry'}
+manifest={'id':'kaizorenji.coastalfisheries','apiVersion':2,'version':'0.2.3','gameVersion':'=0.27.0','assemblies':['CoastalFisheries.dll'],'entry':'CoastalFisheries.Entry'}
 (OUT/'meitou.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(f'FCS {len(records)} original records; references and files valid; deterministic roundtrip; sha256 {hashlib.sha256(path.read_bytes()).hexdigest()}')
 

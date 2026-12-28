@@ -9,6 +9,7 @@ using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Population;
 using Meitou.Simulation.Items;
+using Meitou.Simulation.Trading;
 using Meitou.Simulation.Saving;
 internal static class Integration
 {
@@ -79,8 +80,101 @@ internal static class Integration
         Check(reloadInv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity)==reloadBefore+1 && !bankReload.GroundItems.All.Any(x=>x.Item.Record=="900032-CoastalFisheries.mod"),"Native persistent pot can be found by position after reload and retrieved once");
         use.Invoke(reloadedFishery,[new ItemUse(bankReload,reloadHero,reloadedPot,reloadInv),Enum.Parse(gearType,"Pot")]);
         Check(reloadInv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity)==reloadBefore+1,"A repeated pot use cannot duplicate the completed catch");
-        Console.WriteLine($"PASS {checks} baseline checks");
+        const string Thin="50517-Newwworld.mod", Grand="50514-Newwworld.mod", Rod="900001-CoastalFisheries.mod", Net="900002-CoastalFisheries.mod", Pot="900003-CoastalFisheries.mod", Bait="50567-rebirth.mod", NetProp="900031-CoastalFisheries.mod";
+        int extraChecks=0,extraFailures=0;
+        void Observe(bool ok,string name){extraChecks++;if(!ok)extraFailures++;Console.WriteLine("EXTRA "+(ok?"PASS ":"FAIL ")+name);}
+        World TestWorld(IWalkability terrain,IWeatherSource weather){
+            var ss=StandardSystems.Build(data,terrain,new StandardSystemOptions{SynchronousPaths=true,Extensions=host.Simulation,Population=new PopulationSettings{Background=false}}).Systems;
+            var w=new World(new WorldSettings{Seed=177},terrain,ss);active=w;
+            ss.OfType<PopulationSystem>().Single().StartPlayer(w,start);w.Weather=weather;w.TellReady(false);return w;
+        }
+        IWalkability narrow=new OpenGroundWalkability((x,z)=>x<0||x>=10||z>=1?80:105);
+        using(var nw=TestWorld(narrow,new NeutralWeather())){
+          var h=nw.Squads.Find(nw.Player.Squad)!.Leader;nw.Characters.Place(h.Slot,new Vector3(6,105,0),0);
+          var ni=nw.Characters.Cold(h.Slot)!.Inventory!;var gear=data.Items.Create(Net,1,0)!;
+          if(!ni.Add(gear))throw new InvalidOperationException("Narrow bank cannot add kit");
+          var sys=nw.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          int F()=>ni.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity);
+          nw.GameHours=3;use.Invoke(sys,[new ItemUse(nw,h,gear,ni),Enum.Parse(gearType,"Net")]);
+          var placed=nw.GroundItems.All.SingleOrDefault(x=>x.Item.Record==NetProp);
+          bool valid=placed!=null&&narrow.TerrainHeight(placed.Position.X,placed.Position.Z)>=100.5f&&Math.Abs(placed.Position.Y-narrow.TerrainHeight(placed.Position.X,placed.Position.Z))<.001f;
+          Console.WriteLine($"NARROW prop={placed?.Position}, terrain={(placed==null?float.NaN:narrow.TerrainHeight(placed.Position.X,placed.Position.Z))}");
+          Observe(valid,"Net visual prop rests on a genuinely dry safe bank");
+          if(placed!=null){
+            nw.GroundItems.Take(placed.Id);var decoy=data.Items.Create(NetProp,1,0)!;
+            int duplicate=nw.GroundItems.Place(decoy,placed.Position,0,null,nw.Player.Faction);
+            int f0=F();nw.GameHours=5.6;sys.SlowWorld(nw);
+            Observe(F()==f0,"Known live marker cannot be replaced by a duplicate record at its old coordinates");
+            Console.WriteLine($"DECOY before={f0}, after={F()}, remains={nw.GroundItems.Find(duplicate)!=null}");
+          }
+        }
+        foreach(bool twoPots in new[]{true,false}){
+          using var dw=Open();var ds=dw.Systems.OfType<IModSaveData>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          using var ms=new MemoryStream();using(var bw=new BinaryWriter(ms,System.Text.Encoding.UTF8,true)){
+            bw.Write(2);bw.Write(2L);bw.Write(twoPots?0:1);bw.Write(55d);bw.Write(twoPots?0:1);
+            if(!twoPots){bw.Write(3);bw.Write(4);bw.Write(4d);bw.Write(56d);}
+            bw.Write(twoPots?2:0);
+            if(twoPots)foreach(ulong id in new ulong[]{123,124}){bw.Write(id);bw.Write(3);bw.Write(4);bw.Write(1250f+(id-123)*6);bw.Write(150f);bw.Write(1650f);bw.Write(61d);bw.Write(79d);bw.Write(1254f+(id-123)*6);bw.Write(150f);bw.Write(1650f);}
+          }
+          byte[] bytes=ms.ToArray();bool bad=false;try{ds.Read(new MemoryStream(bytes));}catch(InvalidDataException){bad=true;}
+          var cap=new Dictionary<string,byte[]>();host.CaptureSaveData(dw,cap);
+          Observe(bad&&Payload(cap[Mod]).SequenceEqual(bytes),twoPots?"Same-cell duplicate pots in a save rejected and original bytes preserved":"Impossible cell timestamp newer than ledger watermark rejected and bytes preserved");
+        }
+        using(var aw=TestWorld(shore,new AcidGroundWeather())){
+          var h=aw.Squads.Find(aw.Player.Squad)!.Leader;aw.Characters.Place(h.Slot,new Vector3(6,105,0),0);var ai=aw.Characters.Cold(h.Slot)!.Inventory!;
+          var rr=data.Items.Create(Rod,1,0)!;var bb=data.Items.Create(Bait,1,0)!;if(!ai.Add(rr)||!ai.Add(bb))throw new InvalidOperationException("Acid bank needs inventory space");
+          var sys=aw.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          int F()=>ai.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity);
+          int f0=F();aw.GameHours=3;use.Invoke(sys,[new ItemUse(aw,h,rr,ai),Enum.Parse(gearType,"Rod")]);aw.GameHours=4.6;sys.SlowWorld(aw);
+          Observe(F()==f0&&ai.All().Any(x=>ReferenceEquals(x,bb)),"Acidic dry ground rejected even when adjacent water is neutral");
+        }
+        using(var full=TestWorld(shore,new NeutralWeather())){
+          var h=full.Squads.Find(full.Player.Squad)!.Leader;full.Characters.Place(h.Slot,new Vector3(6,105,0),0);
+          var thin=data.Items.Create(Thin,1,0)!;
+          Inventory? fi=null;ItemInstance? rr=null,bb=null;
+          for(int height=2;height<=12&&fi is null;height++) for(int width=2;width<=12&&fi is null;width++){
+            var test=new Inventory(width,height);var r=data.Items.Create(Rod,1,0)!;var b=data.Items.Create(Bait,1,0)!;
+            if(test.Add(r)&&test.Add(b)&&!test.HasRoomFor(thin)){fi=test;rr=r;bb=b;}
+          }
+          if(fi is not null&&rr is not null&&bb is not null){
+            full.Characters.Cold(h.Slot)!.Inventory=fi;
+            var sys=full.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+            int F()=>fi.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity);
+            int f0=F();full.GameHours=3;use.Invoke(sys,[new ItemUse(full,h,rr,fi),Enum.Parse(gearType,"Rod")]);full.GameHours=4.6;sys.SlowWorld(full);
+            var cap=new Dictionary<string,byte[]>();host.CaptureSaveData(full,cap);using var br=new BinaryReader(new MemoryStream(Payload(cap[Mod])));
+            br.ReadInt32();br.ReadInt64();int spent=br.ReadInt32();br.ReadDouble();int cells=br.ReadInt32();
+            Observe(F()==f0&&fi.All().Any(x=>ReferenceEquals(x,bb))&&spent==0&&cells==0,"Full inventory does not grant fish, consume bait or spend stock/quota");
+          }else throw new InvalidOperationException("No native inventory dimensions can isolate a full rod/bait fixture");
+        }
+        // A genuine reload must refuse an ambiguous extra prop at the saved placement position.
+        var dupReloadSystems=StandardSystems.Build(data,shore,new StandardSystemOptions{SynchronousPaths=true,Extensions=host.Simulation,Population=new PopulationSettings{Background=false}}).Systems;
+        using(var drw=new World(new WorldSettings{Seed=176},shore,dupReloadSystems)){
+          active=drw;var file=SaveGame.Load(potSave);SaveLoader.Load(drw,file,data,new SaveLoadOptions{Appearances=appearances});
+          drw.Weather=new NeutralWeather();host.RestoreSaveData(drw,file.ModData);drw.TellReady(true);
+          var dh=drw.Squads.Find(drw.Player.Squad)!.Leader;var di=drw.Characters.Cold(dh.Slot)!.Inventory!;
+          var dp=di.All().Single(x=>x.Record==Pot);
+          var original=drw.GroundItems.All.Single(x=>x.Item.Record=="900032-CoastalFisheries.mod");
+          drw.GroundItems.Place(data.Items.Create("900032-CoastalFisheries.mod",1,0)!,original.Position,0,null,drw.Player.Faction);
+          var sys=drw.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          int F()=>di.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity);
+          int f0=F();drw.GameHours=20.3;use.Invoke(sys,[new ItemUse(drw,dh,dp,di),Enum.Parse(gearType,"Pot")]);sys.SlowWorld(drw);
+          Observe(F()==f0&&!drw.GroundItems.All.Any(x=>x.Item.Record=="900032-CoastalFisheries.mod"),"Ambiguous duplicate after native save reload gives no fish and cleans orphan props");
+        }
+        var market=new Market(data,177);
+        foreach(string markerRecord in new[]{NetProp,"900032-CoastalFisheries.mod"}){var mi=data.Items.Create(markerRecord,1,0)!;Observe(market.UnitPrice(mi,true,Trader.None,bank.Player.Faction)==0,"Temporary marker has no market sale value: "+markerRecord);}
+        foreach(string rec in new[]{Thin,Grand,"50518-Newwworld.mod",Bait,"584-gamedata.base","42159-gamedata.base","2292-gamedata.base","1914-gamedata.base","1913-gamedata.base","42304-changes_otto.mod","42307-changes_otto.mod","42309-changes_otto.mod",Rod,Net,Pot,"900004-CoastalFisheries.mod","900005-CoastalFisheries.mod","900006-CoastalFisheries.mod","900007-CoastalFisheries.mod","900008-CoastalFisheries.mod","900009-CoastalFisheries.mod","43955-rebirth.mod","43959-rebirth.mod","43961-rebirth.mod"}){
+          var item=data.Items.Create(rec,1,0);var info=data.Items.Info(rec);
+          if(item is null||info is null){Console.WriteLine($"ECON missing {rec}");continue;}
+          var vals=string.Join(",",info.GetType().GetProperties().Where(p=>p.Name.Contains("Price",StringComparison.OrdinalIgnoreCase)||p.Name.Contains("Value",StringComparison.OrdinalIgnoreCase)).Select(p=>p.Name+"="+p.GetValue(info)));
+          Console.WriteLine($"ECON {rec} charges={item.Charges:R} nutrition={item.Nutrition:R} mass={item.Weight:R} neutralBuy={market.UnitPrice(item,false,Trader.None,bank.Player.Faction)} neutralSell={market.UnitPrice(item,true,Trader.None,bank.Player.Faction)} {vals}");
+        }
+        Console.WriteLine($"PASS {checks} baseline checks; {extraChecks-extraFailures}/{extraChecks} extra checks");if(extraFailures!=0)throw new InvalidOperationException($"{extraFailures} extra regression failures");
         World Open(string? load=null){var systems=StandardSystems.Build(data,walk,new StandardSystemOptions{SynchronousPaths=true,Extensions=host.Simulation,Population=new PopulationSettings{Background=false}}).Systems;var w=new World(new WorldSettings{Seed=175},walk,systems);active=w;if(load is null)systems.OfType<PopulationSystem>().Single().StartPlayer(w,start);else{var file=SaveGame.Load(load);SaveLoader.Load(w,file,data,new SaveLoadOptions{Appearances=appearances});host.RestoreSaveData(w,file.ModData);}w.TellReady(load is not null);return w;}
+    }
+    sealed class AcidGroundWeather : IWeatherSource{
+        public WeatherHere? At(float x,float z)=>new(default,0,x>=0?1:0,0,0,0);
+        public IReadOnlyList<WeatherAffectZone> Zones=>[];
+        public IReadOnlyList<WeatherRegionSnapshot> Regions=>[];
     }
     sealed class NeutralWeather(float acid=0) : IWeatherSource{
         public WeatherHere? At(float x,float z)=>new(default,0,0,acid,0,0);
@@ -91,3 +185,4 @@ internal static class Integration
     static byte[] Payload(byte[] bytes)=>bytes[PayloadStart(bytes)..];
     static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException(name);checks++;Console.WriteLine("OK "+name);}
 }
+

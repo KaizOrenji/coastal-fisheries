@@ -39,7 +39,7 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
  static bool Shore(World w,Vector3 p,Gear g,out Cell cell,out bool deep){
   cell=default;deep=false;
   var nav=w.Walkability;float land=nav.TerrainHeight(p.X,p.Z);
-  if(!float.IsFinite(land)||land<WorldWater.Height+0.5f||Math.Abs(p.Y-land)>8||nav.AwaitsMesh(p.X,p.Z)||nav.InteriorNear(p,5)!=null)return false;
+  if(!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z)||!float.IsFinite(land)||land<WorldWater.Height+0.5f||Math.Abs(p.Y-land)>8||nav.AwaitsMesh(p.X,p.Z)||nav.InteriorNear(p,5)!=null||w.Weather?.At(p.X,p.Z) is not {AcidicGround: <=0})return false;
   int wet=0,deepWet=0;float best=10000,bx=0,bz=0;
   foreach(float r in new float[]{8,16,28,44,60}){
    if(g==Gear.Pot&&r>28)break;
@@ -58,19 +58,33 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
   if(wet<(g==Gear.Net?4:2))return false;
   deep=deepWet>=3;cell=Cell.At(bx,bz);return true;
  }
+ // Try predictable nearby dry positions; never fall back to an untested point or use a floating worker Y.
+ static bool PropPosition(World w,Vector3 p,out Vector3 prop){
+  var nav=w.Walkability;prop=default;
+  foreach((float dx,float dz) in new (float,float)[]{(4,0),(-4,0),(0,4),(0,-4),(3,3),(-3,3),(3,-3),(-3,-3)}){
+   float x=p.X+dx,z=p.Z+dz,y=nav.TerrainHeight(x,z);
+   if(!float.IsFinite(y)||y<WorldWater.Height+.5f||Math.Abs(y-p.Y)>5||nav.AwaitsMesh(x,z)||!nav.IsWalkable(x,z,y))continue;
+   var pos=new Vector3(x,y,z);
+   if(nav.InteriorNear(pos,3)!=null||w.Weather?.At(x,z) is not {AcidicGround: <=0})continue;
+   prop=pos;return true;
+  }
+  return false;
+ }
  // The ground object uses a dedicated no-value record, not another harvestable kit.
  // Verify record + position before removing; a stale id must never delete an unrelated item.
  static bool SameMarker(GroundItem m,Session s)=>s.Gear!=Gear.Rod&&m.Item.Record==MarkerId(s.Gear)&&Vector3.DistanceSquared(m.Position,s.Prop)<4;
  static GroundItem? FindMarker(World w,Session s){
   if(s.Gear==Gear.Rod)return null;
-  if(s.Marker>=0&&w.GroundItems.Find(s.Marker) is {} m&&SameMarker(m,s))return m;
-  return w.GroundItems.All.FirstOrDefault(m=>SameMarker(m,s));
+  // Exact runtime identity is authoritative. Position rebinding is allowed only after a save reload.
+  if(s.Marker>=0)return w.GroundItems.Find(s.Marker) is {} m&&SameMarker(m,s)?m:null;
+  var candidates=w.GroundItems.All.Where(m=>SameMarker(m,s)).Take(2).ToArray();
+  return candidates.Length==1?candidates[0]:null;
  }
  static void RemoveMarker(World w,Session s){if(FindMarker(w,s) is {} m)w.GroundItems.Take(m.Id);}
  void Close(World w,ulong key,Session s){RemoveMarker(w,s);sessions.Remove(key);}
  void SweepOrphans(World w){
   foreach(var m in w.GroundItems.All.Where(m=>m.Item.Record==NetMarker||m.Item.Record==PotMarker).ToArray())
-   if(!sessions.Values.Any(s=>SameMarker(m,s)))w.GroundItems.Take(m.Id);
+   if(!sessions.Values.Any(s=>(s.Marker<0||m.Id==s.Marker)&&SameMarker(m,s)))w.GroundItems.Take(m.Id);
  }
  public void Use(ItemUse u,Gear gear){
   World w=u.World;
@@ -95,11 +109,7 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
   if(ledger.Available(cell,w.GameHours,gear)==0){w.Post("Fishing: this water or daily quota is exhausted.");return;}
   int marker=-1; Vector3 prop=p;
   if(gear!=Gear.Rod){
-   // Find a dry, nearby position for the visible equipment prop, offset from the worker.
-   float offsetX=p.X+4,offsetZ=p.Z;float y=w.Walkability.TerrainHeight(offsetX,offsetZ);
-   if(float.IsFinite(y)&&y>=WorldWater.Height+0.5f&&Math.Abs(y-p.Y)<=5&&!w.Walkability.AwaitsMesh(offsetX,offsetZ))
-    prop=new(offsetX,y,offsetZ);
-   else prop=new(p.X,p.Y,p.Z+1);
+   if(!PropPosition(w,p,out prop)){w.Post("Fishing: no stable dry space to place the equipment.");return;}
    if(sessions.Values.Any(s=>s.Gear!=Gear.Rod&&Vector3.DistanceSquared(s.Prop,prop)<16)){w.Post("Fishing: place gear farther from another worker.");return;}
    var show=data.Items.Create(MarkerId(gear),1,0);if(show==null){w.Post("Fishing: placed equipment data unavailable.");return;}
    marker=w.GroundItems.Place(show,prop,0,null,c.Faction);
@@ -135,6 +145,13 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
    Close(w,pair.Key,s);
   }
  }
+ // Pot sampling reaches 28 units; allow a small tolerance around the cell edge, not arbitrary remote cells.
+ static bool NearCell(Vector3 p,Cell c){
+  double xmin=(double)c.X*400,zmin=(double)c.Z*400;
+  double dx=Math.Max(0,Math.Max(xmin-p.X,p.X-(xmin+400)));
+  double dz=Math.Max(0,Math.Max(zmin-p.Z,p.Z-(zmin+400)));
+  return dx*dx+dz*dz<=30*30;
+ }
  public void Write(Stream stream){
   if(unreadableState is {} raw){stream.Write(raw);return;}
   using var w=new BinaryWriter(stream,System.Text.Encoding.UTF8,true);
@@ -147,8 +164,8 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
   using var r=new BinaryReader(new MemoryStream(unreadableState));
   if(r.ReadInt32()!=2)throw new InvalidDataException("Coastal Fisheries candidate save version not supported.");var next=FisheryLedger.Read(r);int n=r.ReadInt32();
   if(n<0||n>MaxSessions)throw new InvalidDataException();
-  var pots=new Dictionary<ulong,Session>();
-  for(int i=0;i<n;i++){ulong id=r.ReadUInt64();Cell cell=new(r.ReadInt32(),r.ReadInt32());Vector3 p=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());double due=r.ReadDouble(),expiry=r.ReadDouble();Vector3 prop=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());if(id==0||!float.IsFinite(prop.X)||!float.IsFinite(prop.Y)||!float.IsFinite(prop.Z)||!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z)||!double.IsFinite(due)||!double.IsFinite(expiry)||due<0||expiry<due||expiry-due>24||!pots.TryAdd(id,new(Gear.Pot,cell,p,due,expiry,-1,prop)))throw new InvalidDataException();}
+  var pots=new Dictionary<ulong,Session>();var occupied=new HashSet<Cell>();
+  for(int i=0;i<n;i++){ulong id=r.ReadUInt64();Cell cell=new(r.ReadInt32(),r.ReadInt32());Vector3 p=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());double due=r.ReadDouble(),expiry=r.ReadDouble();Vector3 prop=new(r.ReadSingle(),r.ReadSingle(),r.ReadSingle());if(id==0||!float.IsFinite(prop.X)||!float.IsFinite(prop.Y)||!float.IsFinite(prop.Z)||!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z)||!double.IsFinite(due)||!double.IsFinite(expiry)||due<6||Math.Abs((expiry-due)-18)>1e-6||Vector3.DistanceSquared(p,prop)>16*16||!NearCell(p,cell)||!occupied.Add(cell)||pots.Values.Any(s=>Vector3.DistanceSquared(s.Prop,prop)<16)||!pots.TryAdd(id,new(Gear.Pot,cell,p,due,expiry,-1,prop)))throw new InvalidDataException();}
   if(r.BaseStream.Position!=r.BaseStream.Length)throw new InvalidDataException("Unexpected trailing coastal fisheries save data.");
   ledger=next;sessions.Clear();foreach(var p in pots)sessions.Add(p.Key,p.Value);unreadableState=null;
  }

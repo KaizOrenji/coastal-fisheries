@@ -36,9 +36,10 @@ public sealed class FisheryLedger {
  }
  public static FisheryLedger Read(BinaryReader r) {
   var l=new FisheryLedger();l.day=r.ReadInt64();l.daily=r.ReadInt32();l.latest=r.ReadDouble();int n=r.ReadInt32();
-  if(l.day < -1||!double.IsFinite(l.latest)||l.latest< -1||l.daily<0||l.daily>DayCap||n<0||n>MaxCells)throw new InvalidDataException();
+  if(l.day < -1||!double.IsFinite(l.latest)||l.latest< -1||l.latest/24>=long.MaxValue||l.daily<0||l.daily>DayCap||n<0||n>MaxCells)throw new InvalidDataException();
+  if(l.day==-1 ? l.latest!=-1||l.daily!=0||n!=0 : l.latest<0||l.day>(long)Math.Floor(l.latest/24)||(l.daily>0&&n==0))throw new InvalidDataException("Inconsistent fishery clock or quota.");
   for(int i=0;i<n;i++){Cell c=new(r.ReadInt32(),r.ReadInt32());double s=r.ReadDouble(),t=r.ReadDouble();
-   if(!double.IsFinite(s)||!double.IsFinite(t)||s<0||s>CellCap||t<0||!l.cells.TryAdd(c,(s,t)))throw new InvalidDataException();}
+   if(!double.IsFinite(s)||!double.IsFinite(t)||s<0||s>CellCap||t<0||t>l.latest||!l.cells.TryAdd(c,(s,t)))throw new InvalidDataException();}
   return l;
  }
 }
