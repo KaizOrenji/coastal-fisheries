@@ -1,3 +1,8 @@
+using Meitou.Simulation.Bodies;
+using Meitou.Simulation.Player;
+using Meitou.Data.Gameplay.Construction;
+using Meitou.Simulation.Construction;
+using Meitou.Simulation.Production;
 using System.Numerics;
 using Meitou.Content;
 using Meitou.Data;
@@ -56,7 +61,13 @@ internal static class Integration
         var fishing=bank.Systems.OfType<ITickSystem>().Single(s=>s.GetType().FullName=="CoastalFisheries.FisherySystem");
         var use=fishing.GetType().GetMethod("Use")!;var gearType=use.GetParameters()[1].ParameterType;
         ItemInstance Add(string record){var item=data.Items.Create(record,1,0)??throw new InvalidDataException(record);if(!inv.Add(item))throw new InvalidOperationException("Fixture needs inventory room: "+record);return item;}
-        void Use(ItemInstance item,string gear)=>use.Invoke(fishing,[new ItemUse(bank,hero,item,inv),Enum.Parse(gearType,gear)]);
+        void Click(World w,CharacterId actor,ItemInstance item,Inventory inventory){
+            var index=inventory.All().ToList().IndexOf(item);
+            if(index<0)throw new InvalidOperationException("Click fixture item missing");
+            var token=new InventoryItemToken(index,item.Record,item.Section,item.X,item.Y,item.Quantity,item.Quality);
+            w.SystemOf<PlayerSystem>()!.Inputs(w,[new QuickMoveItem(actor,token,false,false){Tick=w.Tick}]);
+        }
+        void Use(ItemInstance item,string gear)=>Click(bank,hero,item,inv);
         int Fish()=>inv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity);
         var rod=Add("900001-CoastalFisheries.mod");var bait=Add("50567-rebirth.mod");int before=Fish();
         bank.Weather=new NeutralWeather(1);bank.GameHours=7;Use(rod,"Rod");bank.GameHours=8.6;fishing.SlowWorld(bank);
@@ -76,9 +87,9 @@ internal static class Integration
         Check(bankReload.GroundItems.All.Count(x=>x.Item.Record=="900032-CoastalFisheries.mod")==1,"Native save/reload retains the placed pot prop in the synthetic world");
         var reloadedFishery=bankReload.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
         var reloadedPot=reloadInv.All().Single(x=>x.Record=="900003-CoastalFisheries.mod");int reloadBefore=reloadInv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity);
-        bankReload.GameHours=20.3;use.Invoke(reloadedFishery,[new ItemUse(bankReload,reloadHero,reloadedPot,reloadInv),Enum.Parse(gearType,"Pot")]);
+        bankReload.GameHours=20.3;Click(bankReload,reloadHero,reloadedPot,reloadInv);
         Check(reloadInv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity)==reloadBefore+1 && !bankReload.GroundItems.All.Any(x=>x.Item.Record=="900032-CoastalFisheries.mod"),"Native persistent pot can be found by position after reload and retrieved once");
-        use.Invoke(reloadedFishery,[new ItemUse(bankReload,reloadHero,reloadedPot,reloadInv),Enum.Parse(gearType,"Pot")]);
+        Click(bankReload,reloadHero,reloadedPot,reloadInv);
         Check(reloadInv.All().Where(x=>x.Record is "50517-Newwworld.mod" or "50514-Newwworld.mod").Sum(x=>x.Quantity)==reloadBefore+1,"A repeated pot use cannot duplicate the completed catch");
         const string Thin="50517-Newwworld.mod", Grand="50514-Newwworld.mod", Rod="900001-CoastalFisheries.mod", Net="900002-CoastalFisheries.mod", Pot="900003-CoastalFisheries.mod", Bait="50567-rebirth.mod", NetProp="900031-CoastalFisheries.mod";
         int extraChecks=0,extraFailures=0;
@@ -160,6 +171,54 @@ internal static class Integration
           int f0=F();drw.GameHours=20.3;use.Invoke(sys,[new ItemUse(drw,dh,dp,di),Enum.Parse(gearType,"Pot")]);sys.SlowWorld(drw);
           Observe(F()==f0&&!drw.GroundItems.All.Any(x=>x.Item.Record=="900032-CoastalFisheries.mod"),"Ambiguous duplicate after native save reload gives no fish and cleans orphan props");
         }
+        foreach(bool viaClick in new[]{true,false}){
+          var rs=StandardSystems.Build(data,shore,new StandardSystemOptions{SynchronousPaths=true,Extensions=host.Simulation,Population=new PopulationSettings{Background=false}}).Systems;
+          using var bw=new World(new WorldSettings{Seed=176},shore,rs);active=bw;
+          var file=SaveGame.Load(potSave);SaveLoader.Load(bw,file,data,new SaveLoadOptions{Appearances=appearances});
+          bw.Weather=new NeutralWeather();host.RestoreSaveData(bw,file.ModData);bw.TellReady(true);
+          var sys=bw.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          var h=bw.Squads.Find(bw.Player.Squad)!.Leader;var i=bw.Characters.Cold(h.Slot)!.Inventory!;
+          var kit=i.All().Single(x=>x.Record==Pot);int FishCount()=>i.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity);
+          var original=bw.GroundItems.All.Single(x=>x.Item.Record=="900032-CoastalFisheries.mod");int f0=FishCount();
+          bw.GameHours=17.1;
+          if(viaClick)Click(bw,h,kit,i);else sys.SlowWorld(bw);
+          Observe(bw.GroundItems.Find(original.Id)!=null&&FishCount()==f0,"After reload, first observation leaves genuine pending pot and quota unchanged; click="+viaClick);
+          var recaptured=new Dictionary<string,byte[]>();host.CaptureSaveData(bw,recaptured);
+          Observe(recaptured[Mod].SequenceEqual(file.ModData[Mod]),"One-time runtime rebind preserves exact saved stock/quota/pot bytes; click="+viaClick);
+          bw.GroundItems.Take(original.Id);int duplicate=bw.GroundItems.Place(data.Items.Create("900032-CoastalFisheries.mod",1,0)!,original.Position,0,null,bw.Player.Faction);
+          Observe(original.Id!=duplicate,"Native replaced pot marker acquired different identity");
+          bw.GameHours=20.3;Click(bw,h,kit,i);sys.SlowWorld(bw);
+          Console.WriteLine($"REBIND click={viaClick} old={original.Id} new={duplicate} before={f0} after={FishCount()} remains={bw.GroundItems.Find(duplicate)!=null}");
+          Observe(FishCount()==f0&&!bw.GroundItems.All.Any(x=>x.Item.Record=="900032-CoastalFisheries.mod"),"After first reload observation, replaced marker cannot be adopted or generate fish; click="+viaClick);
+        }
+        using(var many=TestWorld(shore,new NeutralWeather())){
+          var h=many.Squads.Find(many.Player.Squad)!.Leader;many.Characters.Place(h.Slot,new Vector3(6,105,20),0);
+          var original=many.Characters.Cold(h.Slot)!;
+          var sys=many.Systems.OfType<ITickSystem>().Single(x=>x.GetType().FullName=="CoastalFisheries.FisherySystem");
+          var workers=new List<(CharacterId id,Inventory inv,ItemInstance kit)>();
+          CharacterId Spawn(float z){var c=new CharacterCold{IsPlayer=true,Faction=original.Faction,Race=original.Race,Medical=new MedicalState(original.Medical!.Parts.Select(p=>new HealthPart(p.Template,p.HitWeight,p.BaseHp){Flesh=p.MaxHp})){Blood=100},Inventory=new Inventory()};return many.Characters.Spawn(new CharacterHot{Alive=true,Position=new Vector3(6,105,z)},c,many.Tick);}
+          for(int n=0;n<4;n++){var id=n==0?h:Spawn(20+10*n);var inventory=many.Characters.Cold(id.Slot)!.Inventory!;var gear=data.Items.Create(Net,1,0)!;
+            if(!inventory.Add(gear))throw new InvalidOperationException("multi actor fixture kit does not fit");workers.Add((id,inventory,gear));}
+          int Total()=>workers.Sum(w=>w.inv.All().Where(x=>x.Record is Thin or Grand).Sum(x=>x.Quantity));
+          int startCount=Total();many.GameHours=3;foreach(var w in workers)Click(many,w.id,w.kit,w.inv);
+          Observe(many.GroundItems.All.Count(x=>x.Item.Record==NetProp)==4,"Actual native quick-move starts four separate nets on one bank without overlapping props");
+          many.GameHours=5.6;sys.SlowWorld(many);
+          Observe(Total()==startCount+5&&!many.GroundItems.All.Any(x=>x.Item.Record==NetProp),"Four simultaneous native nets share a single five-fish local stock and clean all four props");
+          var firstPot=data.Items.Create(Pot,1,0)!;var secondPot=data.Items.Create(Pot,1,0)!;
+          if(!workers[0].inv.Add(firstPot)||!workers[1].inv.Add(secondPot))throw new InvalidOperationException("multi pot inventory full");
+          many.GameHours=11;Click(many,workers[0].id,firstPot,workers[0].inv);Click(many,workers[1].id,secondPot,workers[1].inv);
+          Observe(many.GroundItems.All.Count(x=>x.Item.Record=="900032-CoastalFisheries.mod")==1,"Two native quick-move pot attempts in same water cell allow only first");
+        }
+        foreach(var (id,optionCount) in new[]{("900010-CoastalFisheries.mod",3),("900012-CoastalFisheries.mod",6)}){
+          var rec=db.Find(id)!;var machine=MachineData.From(db,rec);
+          Observe(machine is {Function:10,IsCrafting:true,Operable:true}&&machine.Craft!.Options.Count==optionCount,"Native FCS resolves real craft station and all "+optionCount+" options "+id);
+          using var cw=TestWorld(shore,new NeutralWeather());
+          var production=cw.SystemOf<ProductionSystem>()!;
+          var site=new BuildSite{Id="cf-craft-"+id,Record=id,Position=new(25,105,25),Owner=cw.Player.Faction,Complete=true,Progress=1,Target=1,Materials=[]};cw.Buildings.Add(site);
+          var m=production.Ensure(cw,site);
+          Observe(m!=null,"Native ProductionSystem instantiates real owned craft station "+id);
+          if(machine?.Craft is not null)foreach(var opt in machine.Craft.Options){var item=db.Find(opt.Item)!;var refs=item.GetReferences("ingredients");Observe(refs.Count>0&&refs.All(x=>db.Find(x.TargetStringId)!=null&&x.Values.Value0>0),"Native actual recipe has positive resolved inputs "+item.Name);}
+        }
         var market=new Market(data,177);
         foreach(string markerRecord in new[]{NetProp,"900032-CoastalFisheries.mod"}){var mi=data.Items.Create(markerRecord,1,0)!;Observe(market.UnitPrice(mi,true,Trader.None,bank.Player.Faction)==0,"Temporary marker has no market sale value: "+markerRecord);}
         foreach(string rec in new[]{Thin,Grand,"50518-Newwworld.mod",Bait,"584-gamedata.base","42159-gamedata.base","2292-gamedata.base","1914-gamedata.base","1913-gamedata.base","42304-changes_otto.mod","42307-changes_otto.mod","42309-changes_otto.mod",Rod,Net,Pot,"900004-CoastalFisheries.mod","900005-CoastalFisheries.mod","900006-CoastalFisheries.mod","900007-CoastalFisheries.mod","900008-CoastalFisheries.mod","900009-CoastalFisheries.mod","43955-rebirth.mod","43959-rebirth.mod","43961-rebirth.mod"}){
@@ -185,4 +244,5 @@ internal static class Integration
     static byte[] Payload(byte[] bytes)=>bytes[PayloadStart(bytes)..];
     static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException(name);checks++;Console.WriteLine("OK "+name);}
 }
+
 

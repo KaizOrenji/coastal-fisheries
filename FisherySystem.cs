@@ -98,7 +98,9 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
    if(gear!=Gear.Pot){w.Post("Fishing: retrieve your fish pot first.");return;}
    if(w.GameHours>old.Expiry){Close(w,key,old);w.Post("Fishing: fish pot had expired; set it again.");return;}
    if(Vector3.DistanceSquared(p,old.Position)>16*16||cell!=old.Cell){w.Post("Fishing: return to your original pot.");return;}
-   if(FindMarker(w,old)==null){sessions.Remove(key);w.Post("Fishing: the placed pot is no longer here.");return;}
+   if(FindMarker(w,old) is not {} found){sessions.Remove(key);w.Post("Fishing: the placed pot is no longer here.");return;}
+   // A loaded pot may bind once to its unique native marker; later replacement never inherits it.
+   if(old.Marker<0)sessions[key]=old=old with {Marker=found.Id};
    if(w.GameHours<old.Due){w.Post("Fishing: the fish pot needs more time.");return;}
    if(Grant(w,c,old,deep)==0){w.Post("Fishing: no available fish or inventory room.");return;}
    Close(w,key,old);return;
@@ -137,7 +139,11 @@ public sealed class FisherySystem(PopulationData data) : ITickSystem, IModSaveDa
   if(w.Tick%300==0)SweepOrphans(w);
   foreach(var pair in sessions.OrderBy(a=>a.Key).ToArray()){
    var s=pair.Value;if(w.GameHours>s.Expiry){Close(w,pair.Key,s);continue;}
-   if(s.Gear==Gear.Pot)continue;
+   if(s.Gear==Gear.Pot){
+    // Bind as soon as the saved marker becomes uniquely observable, even before collection.
+    if(s.Marker<0&&FindMarker(w,s) is {} found)sessions[pair.Key]=s with {Marker=found.Id};
+    continue;
+   }
    CharacterId id=w.LastingIds.Find(new LastingId(pair.Key));
    if(!Worker(w,id,out var c,out var p)||Vector3.DistanceSquared(p,s.Position)>16*16||!Has(c.Inventory!,Id(s.Gear))||(s.Gear==Gear.Net&&FindMarker(w,s)==null)){Close(w,pair.Key,s);continue;}
    if(w.GameHours<s.Due)continue;
